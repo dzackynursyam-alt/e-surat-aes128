@@ -19,6 +19,7 @@
   'use strict';
 
   const CLIENT_ID_KEY = 'esurat_aes128_google_client_id_v1';
+  const DEFAULT_CLIENT_ID = '367363856333-q2um4vcasgidad6bs02711m7r7lpm3sb.apps.googleusercontent.com';
   const GMAIL_SCOPES = 'openid email profile https://www.googleapis.com/auth/gmail.send';
 
   // Access token disimpan hanya di memori sesi tab (lebih aman daripada localStorage)
@@ -27,9 +28,10 @@
 
   function getClientId() {
     try {
-      return (localStorage.getItem(CLIENT_ID_KEY) || '').trim();
+      const saved = (localStorage.getItem(CLIENT_ID_KEY) || '').trim();
+      return saved || DEFAULT_CLIENT_ID;
     } catch {
-      return '';
+      return DEFAULT_CLIENT_ID;
     }
   }
 
