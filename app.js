@@ -55,6 +55,9 @@
     googleConfigPanel: document.getElementById('google-config-panel'),
     googleClientIdInput: document.getElementById('google-client-id-input'),
     btnSaveGoogleClientId: document.getElementById('btn-save-google-client-id'),
+    firebaseUrlInput: document.getElementById('firebase-url-input'),
+    btnSaveFirebaseUrl: document.getElementById('btn-save-firebase-url'),
+    firebaseConfigStatus: document.getElementById('firebase-config-status'),
     formLogin: document.getElementById('form-login'),
     loginEmail: document.getElementById('login-email'),
     loginPassword: document.getElementById('login-password'),
@@ -68,6 +71,9 @@
     userDisplayName: document.getElementById('user-display-name'),
     userDisplayEmail: document.getElementById('user-display-email'),
     userRoleLabel: document.getElementById('user-role-label'),
+    btnHeaderCloud: document.getElementById('btn-header-cloud'),
+    headerCloudDot: document.getElementById('header-cloud-dot'),
+    headerCloudText: document.getElementById('header-cloud-text'),
     btnHeaderGmail: document.getElementById('btn-header-gmail'),
     headerGmailDot: document.getElementById('header-gmail-dot'),
     headerGmailText: document.getElementById('header-gmail-text'),
@@ -111,6 +117,7 @@
     // Inbox & Sent
     inboxNotifBanner: document.getElementById('inbox-notif-banner'),
     inboxNotifBannerText: document.getElementById('inbox-notif-banner-text'),
+    btnSyncInbox: document.getElementById('btn-sync-inbox'),
     inboxTotalPill: document.getElementById('inbox-total-pill'),
     btnClearInbox: document.getElementById('btn-clear-inbox'),
     inboxList: document.getElementById('inbox-list'),
@@ -269,6 +276,63 @@
     }
   }
 
+  function updateCloudStatusUI() {
+    const url = Store.getCloudUrl();
+    if (els.firebaseUrlInput) {
+      els.firebaseUrlInput.value = url;
+    }
+    if (url) {
+      els.firebaseConfigStatus.textContent = 'Cloud Sync Aktif ✓ — Surat tersinkronisasi antar HP/laptop.';
+      els.firebaseConfigStatus.className = 'text-[10px] text-emerald-700 font-semibold';
+      els.btnHeaderCloud.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-500/20 text-blue-200 border border-blue-400/40 transition cursor-pointer';
+      els.headerCloudDot.className = 'w-2 h-2 rounded-full bg-blue-400';
+      els.headerCloudText.textContent = 'Cloud Sync Aktif';
+    } else {
+      els.firebaseConfigStatus.textContent = 'Mode saat ini: Penyimpanan Lokal (IndexedDB)';
+      els.firebaseConfigStatus.className = 'text-[10px] text-slate-500';
+      els.btnHeaderCloud.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer';
+      els.headerCloudDot.className = 'w-2 h-2 rounded-full bg-slate-400';
+      els.headerCloudText.textContent = 'Lokal Only';
+    }
+  }
+
+  async function handleManualCloudSync(silent = false) {
+    if (!Store.isCloudEnabled()) {
+      if (!silent) {
+        const entered = prompt(
+          'Masukkan URL Firebase Realtime Database Anda (contoh: https://nama-project-default-rtdb.asia-southeast1.firebasedatabase.app):',
+          Store.getCloudUrl()
+        );
+        if (entered === null) return;
+        try {
+          Store.saveCloudUrl(entered);
+          updateCloudStatusUI();
+        } catch (err) {
+          showDashAlert('error', err.message);
+          return;
+        }
+      } else {
+        return;
+      }
+    }
+
+    try {
+      const res = await Store.syncFromCloud();
+      updateCloudStatusUI();
+      if (state.currentUser) {
+        renderRecipientQuickPicks();
+        refreshDashboardData();
+      }
+      if (!silent) {
+        showDashAlert('success', `Sinkronisasi Cloud berhasil! Total ${res.count} surat tersinkronisasi antar perangkat.`);
+      }
+    } catch (err) {
+      if (!silent) {
+        showDashAlert('error', 'Gagal menyinkronkan ke Firebase Cloud: ' + (err.message || err));
+      }
+    }
+  }
+
   function updateGoogleStatusUI() {
     if (!Gmail) return;
     const cid = Gmail.getClientId();
@@ -326,6 +390,7 @@
     const user = Store.getCurrentUser();
     state.currentUser = user;
     updateGoogleStatusUI();
+    updateCloudStatusUI();
 
     if (!user) {
       els.viewLogin.classList.remove('hidden');
@@ -1445,6 +1510,22 @@
       }
     });
     els.btnHeaderGmail.addEventListener('click', () => handleGoogleSignIn(true));
+    els.btnHeaderCloud.addEventListener('click', () => handleManualCloudSync(false));
+    els.btnSyncInbox.addEventListener('click', () => handleManualCloudSync(false));
+    els.btnSaveFirebaseUrl.addEventListener('click', async () => {
+      try {
+        const saved = Store.saveCloudUrl(els.firebaseUrlInput.value);
+        updateCloudStatusUI();
+        if (saved) {
+          await Store.syncFromCloud();
+          showAuthAlert('success', 'Firebase Cloud Database terhubung! Surat kini otomatis sinkron antar HP & laptop.');
+        } else {
+          showAuthAlert('success', 'URL Firebase dihapus (kembali ke mode penyimpanan lokal).');
+        }
+      } catch (err) {
+        showAuthAlert('error', err.message);
+      }
+    });
 
     // Demo Quick-Fill Buttons
     document.querySelectorAll('.btn-demo-fill').forEach(btn => {
@@ -1595,10 +1676,17 @@
   }
 
   async function init() {
-    await Store.init(); // buka IndexedDB (kapasitas besar) & bersihkan data legacy localStorage
+    await Store.init(); // buka IndexedDB & sinkronkan Firebase Cloud jika aktif
     bindEvents();
     updateSendKeyIndicator();
     renderViewForSession();
+
+    // Auto-sync setiap 15 detik jika Cloud DB aktif agar surat baru otomatis muncul di HP/laptop lain
+    setInterval(() => {
+      if (Store.isCloudEnabled() && state.currentUser) {
+        handleManualCloudSync(true);
+      }
+    }, 15000);
 
     // Self-test AES-128 di Console Browser
     const report = AES.runSelfTests();

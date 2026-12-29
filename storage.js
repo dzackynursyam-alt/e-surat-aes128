@@ -21,8 +21,12 @@
     ACCOUNTS: 'esurat_aes128_accounts_v1',
     ACCOUNTS_CLEANED_FLAG: 'esurat_aes128_accounts_cleaned_v2',
     SESSION: 'esurat_aes128_session_v1',
-    LEGACY_MESSAGES: 'esurat_aes128_messages_v1'
+    LEGACY_MESSAGES: 'esurat_aes128_messages_v1',
+    CLOUD_DB_URL: 'esurat_aes128_firebase_url_v1'
   };
+
+  // Bisa diisi URL Firebase Realtime Database default nanti jika sudah dibuat
+  const DEFAULT_CLOUD_DB_URL = '';
 
   const IDB_NAME = 'esurat_aes128_db_v2';
   const IDB_VERSION = 1;
@@ -47,6 +51,105 @@
   let dbInstance = null;
   let useIndexedDB = false;
   let messagesCache = [];
+  let cloudConnected = false;
+
+  // =========================================================================
+  // 0. KONFIGURASI & HELPER CLOUD DATABASE (FIREBASE REALTIME DATABASE REST)
+  // =========================================================================
+
+  function sanitizeCloudUrl(url) {
+    return String(url || '').trim().replace(/\/+$/, '');
+  }
+
+  function getCloudUrl() {
+    if (!storageBackend) return sanitizeCloudUrl(DEFAULT_CLOUD_DB_URL);
+    try {
+      const saved = sanitizeCloudUrl(storageBackend.getItem(KEYS.CLOUD_DB_URL));
+      return saved || sanitizeCloudUrl(DEFAULT_CLOUD_DB_URL);
+    } catch {
+      return sanitizeCloudUrl(DEFAULT_CLOUD_DB_URL);
+    }
+  }
+
+  function saveCloudUrl(url) {
+    const clean = sanitizeCloudUrl(url);
+    if (clean && !/^https:\/\/.+\.(firebaseio\.com|firebasedatabase\.app)$/i.test(clean)) {
+      throw new Error('URL Firebase harus berawalan https:// dan berakhiran .firebasedatabase.app atau .firebaseio.com');
+    }
+    if (storageBackend) {
+      if (!clean) {
+        storageBackend.removeItem(KEYS.CLOUD_DB_URL);
+      } else {
+        storageBackend.setItem(KEYS.CLOUD_DB_URL, clean);
+      }
+    }
+    cloudConnected = Boolean(clean);
+    return clean;
+  }
+
+  function isCloudEnabled() {
+    return Boolean(getCloudUrl()) && typeof fetch === 'function';
+  }
+
+  function encodeEmailKey(email) {
+    return normalizeEmail(email).replace(/[.#$\[\]\/]/g, '_');
+  }
+
+  async function cloudFetch(path, options = {}) {
+    const base = getCloudUrl();
+    if (!base || typeof fetch !== 'function') return null;
+    const res = await fetch(`${base}/${path}.json`, {
+      headers: { 'Content-Type': 'application/json' },
+      ...options
+    });
+    if (!res.ok) {
+      throw new Error(`Cloud DB error (HTTP ${res.status})`);
+    }
+    return await res.json();
+  }
+
+  async function syncFromCloud() {
+    if (!isCloudEnabled()) {
+      cloudConnected = false;
+      return { synced: false, count: messagesCache.length };
+    }
+    try {
+      // 1. Sinkronkan daftar surat dari Cloud
+      const remoteMsgs = await cloudFetch('messages');
+      const list = remoteMsgs && typeof remoteMsgs === 'object'
+        ? Object.values(remoteMsgs).filter(m => m && m.id)
+        : [];
+      list.sort((a, b) => String(b.sentAt || '').localeCompare(String(a.sentAt || '')));
+      messagesCache = list;
+
+      // Perbarui cache IndexedDB lokal
+      if (useIndexedDB && dbInstance) {
+        await idbClear(dbInstance);
+        for (const rec of list) {
+          await idbPut(dbInstance, rec);
+        }
+      }
+
+      // 2. Sinkronkan daftar akun dari Cloud (gabung dengan akun demo bawaan)
+      const remoteAccs = await cloudFetch('accounts');
+      if (remoteAccs && typeof remoteAccs === 'object') {
+        const merged = DEFAULT_ACCOUNTS.map(a => ({ ...a }));
+        for (const acc of Object.values(remoteAccs)) {
+          if (acc && acc.email && !merged.some(m => normalizeEmail(m.email) === normalizeEmail(acc.email))) {
+            merged.push(acc);
+          }
+        }
+        safeSetJSON(KEYS.ACCOUNTS, merged);
+      }
+
+      cloudConnected = true;
+      return { synced: true, count: messagesCache.length };
+    } catch (err) {
+      cloudConnected = false;
+      console.warn('[SecureStorage] Gagal sinkronisasi Cloud DB:', err.message);
+      throw err;
+    }
+  }
 
   function setStorageBackend(customBackend) {
     storageBackend = customBackend;
@@ -191,18 +294,31 @@
       dbInstance = await openIDB();
       useIndexedDB = true;
       messagesCache = await idbGetAll(dbInstance);
-      return { engine: 'IndexedDB', count: messagesCache.length };
     } catch (err) {
       console.warn('[SecureStorage] Fallback ke localStorage:', err.message);
       useIndexedDB = false;
       const legacy = safeGetJSON(KEYS.LEGACY_MESSAGES, []);
       messagesCache = Array.isArray(legacy) ? legacy : [];
-      return { engine: 'localStorage', count: messagesCache.length };
     }
+
+    // Jika Firebase Cloud DB sudah dikonfigurasi, tarik data terbaru dari Cloud
+    if (isCloudEnabled()) {
+      try {
+        await syncFromCloud();
+      } catch {
+        // tetap jalan dengan cache lokal jika offline sementara
+      }
+    }
+
+    return {
+      engine: getStorageEngineName(),
+      count: messagesCache.length
+    };
   }
 
   function getStorageEngineName() {
-    return useIndexedDB ? 'IndexedDB (Kapasitas Besar)' : 'localStorage';
+    if (isCloudEnabled() && cloudConnected) return 'Firebase Cloud + IndexedDB';
+    return useIndexedDB ? 'IndexedDB (Lokal)' : 'localStorage';
   }
 
   // =========================================================================
@@ -291,6 +407,12 @@
     };
     accounts.push(newAcc);
     safeSetJSON(KEYS.ACCOUNTS, accounts);
+    if (isCloudEnabled()) {
+      cloudFetch(`accounts/${encodeEmailKey(cleanEmail)}`, {
+        method: 'PUT',
+        body: JSON.stringify(newAcc)
+      }).catch(err => console.warn('[Cloud] Gagal simpan akun:', err));
+    }
     return { email: newAcc.email, name: newAcc.name, role: newAcc.role };
   }
 
@@ -338,6 +460,12 @@
       };
       accounts.push(existing);
       safeSetJSON(KEYS.ACCOUNTS, accounts);
+      if (isCloudEnabled()) {
+        cloudFetch(`accounts/${encodeEmailKey(cleanEmail)}`, {
+          method: 'PUT',
+          body: JSON.stringify(existing)
+        }).catch(err => console.warn('[Cloud] Gagal simpan profil Google:', err));
+      }
     }
 
     const sessionUser = {
@@ -416,6 +544,13 @@
     } else {
       syncLegacyFallback();
     }
+
+    if (isCloudEnabled()) {
+      cloudFetch(`messages/${record.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(record)
+      }).catch(err => console.error('[Cloud] Gagal upload surat ke Cloud:', err));
+    }
     return record;
   }
 
@@ -450,6 +585,13 @@
     } else {
       syncLegacyFallback();
     }
+
+    if (isCloudEnabled()) {
+      cloudFetch(`messages/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(updated)
+      }).catch(err => console.error('[Cloud] Gagal update surat di Cloud:', err));
+    }
     return updated;
   }
 
@@ -465,6 +607,11 @@
         });
       } else {
         syncLegacyFallback();
+      }
+      if (isCloudEnabled()) {
+        cloudFetch(`messages/${id}`, { method: 'DELETE' }).catch(err =>
+          console.error('[Cloud] Gagal hapus surat di Cloud:', err)
+        );
       }
     }
     return removed;
@@ -483,6 +630,13 @@
       });
     } else {
       syncLegacyFallback();
+    }
+    if (isCloudEnabled()) {
+      toDelete.forEach(id => {
+        cloudFetch(`messages/${id}`, { method: 'DELETE' }).catch(err =>
+          console.error('[Cloud] Gagal hapus batch di Cloud:', err)
+        );
+      });
     }
     return toDelete.length;
   }
@@ -503,6 +657,10 @@
     DEFAULT_ACCOUNTS,
     init,
     getStorageEngineName,
+    getCloudUrl,
+    saveCloudUrl,
+    isCloudEnabled,
+    syncFromCloud,
     setStorageBackend,
     normalizeEmail,
     isValidEmail,

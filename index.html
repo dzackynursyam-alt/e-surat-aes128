@@ -104,6 +104,29 @@
                 Simpan
               </button>
             </div>
+
+            <div class="pt-2.5 border-t border-slate-200 space-y-1.5">
+              <div class="font-semibold text-slate-800">Database Cloud Antar-Perangkat (Firebase Realtime DB)</div>
+              <p class="text-[11px] text-slate-600 leading-relaxed">
+                Isi URL Firebase Realtime Database agar surat yang dikirim dari laptop otomatis muncul di HP/laptop teman Anda:
+              </p>
+              <div class="flex gap-2">
+                <input
+                  id="firebase-url-input"
+                  type="url"
+                  placeholder="https://nama-project-default-rtdb.asia-southeast1.firebasedatabase.app"
+                  class="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-mono-code outline-none focus:border-emerald-600"
+                />
+                <button
+                  id="btn-save-firebase-url"
+                  type="button"
+                  class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Simpan
+                </button>
+              </div>
+              <div id="firebase-config-status" class="text-[10px] text-slate-500">Mode saat ini: Penyimpanan Lokal (IndexedDB)</div>
+            </div>
           </div>
 
           <div class="relative flex py-1 items-center">
@@ -251,8 +274,18 @@
           </div>
         </div>
 
-        <!-- User Info, Inbox Badge, Gmail Status & Logout -->
-        <div class="flex items-center gap-3 flex-wrap">
+        <!-- User Info, Cloud Status, Inbox Badge, Gmail Status & Logout -->
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <button
+            id="btn-header-cloud"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer"
+            title="Sinkronkan surat dengan Cloud Database (Firebase)"
+          >
+            <span id="header-cloud-dot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+            <span id="header-cloud-text">Lokal Only</span>
+          </button>
+
           <button
             id="btn-header-gmail"
             type="button"
@@ -521,6 +554,14 @@
               <p class="text-xs text-slate-500">Klik pesan untuk memasukkan Kode Rahasia AES-128, membuka isi surat, dan memverifikasi keasliannya.</p>
             </div>
             <div class="flex items-center gap-2">
+              <button
+                id="btn-sync-inbox"
+                type="button"
+                class="px-3 py-1 rounded-lg text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 transition cursor-pointer"
+                title="Tarik pesan terbaru dari Cloud Database"
+              >
+                🔄 Muat Ulang
+              </button>
               <span id="inbox-total-pill" class="px-2.5 py-1 rounded-full text-xs font-mono-code bg-slate-100 text-slate-700 border border-slate-200">0 surat</span>
               <button
                 id="btn-clear-inbox"
