@@ -802,10 +802,12 @@
 
       // Kirim notifikasi ke Gmail penerima jika dicentang
       if (wantGmailNotif && Gmail) {
+        const abstractSnippet = buildAbstractCipherText(encResult.ciphertextHex, 96);
         if (Gmail.isTokenActive()) {
-          showDashAlert('info', `Surat "${nomorSurat}" tersimpan terenkripsi. Mengirim notifikasi ke Gmail ${recipient}...`);
+          showDashAlert('info', `Surat "${nomorSurat}" tersimpan di Cloud. Mengirim notifikasi ke Gmail ${recipient}...`);
           try {
             await Gmail.sendGmailNotification({
+              messageId: savedRecord.id,
               toEmail: recipient,
               senderName: state.currentUser.name,
               senderEmail: state.currentUser.email,
@@ -813,14 +815,16 @@
               tanggalSurat,
               perihal,
               sealToken,
-              hasAttachment
+              hasAttachment,
+              abstractSnippet
             });
             showDashAlert(
               'success',
-              `Berhasil! Surat "${nomorSurat}" terenkripsi AES-128 (${encResult.numBlocks} blok) & notifikasi email NYATA telah terkirim ke Gmail ${recipient}!`
+              `Berhasil! Surat "${nomorSurat}" terenkripsi AES-128 & notifikasi email (dengan tautan langsung Buka Asli + Lihat Abstrak) telah terkirim ke Gmail ${recipient}!`
             );
           } catch (mailErr) {
             const fallbackUrl = Gmail.buildGmailComposeUrl({
+              messageId: savedRecord.id,
               toEmail: recipient,
               senderName: state.currentUser.name,
               nomorSurat,
@@ -836,6 +840,7 @@
           }
         } else {
           const composeUrl = Gmail.buildGmailComposeUrl({
+            messageId: savedRecord.id,
             toEmail: recipient,
             senderName: state.currentUser.name,
             nomorSurat,
@@ -1687,11 +1692,29 @@
     });
   }
 
+  async function checkDirectEmailLink() {
+    if (typeof window === 'undefined' || !window.location || !window.location.search) return;
+    const params = new URLSearchParams(window.location.search);
+    const suratId = params.get('surat');
+    const mode = params.get('mode') || 'verify';
+    if (!suratId) return;
+
+    const msg = await Store.fetchSingleMessageFromCloud(suratId);
+    if (!msg) {
+      showAuthAlert('error', 'Surat tidak ditemukan atau sudah dihapus oleh pengirim/penerima.');
+      return;
+    }
+
+    // Langsung buka modal surat TANPA harus login ke portal terlebih dahulu!
+    openVerifyModal(msg.id, { focusAttachment: mode === 'abstract' });
+  }
+
   async function init() {
     await Store.init(); // buka IndexedDB & sinkronkan Firebase Cloud jika aktif
     bindEvents();
     updateSendKeyIndicator();
     renderViewForSession();
+    await checkDirectEmailLink();
 
     // Auto-sync setiap 15 detik jika Cloud DB aktif agar surat baru otomatis muncul di HP/laptop lain
     setInterval(() => {

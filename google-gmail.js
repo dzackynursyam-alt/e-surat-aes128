@@ -163,6 +163,7 @@
    * Catatan keamanan: Kode Rahasia AES-128 TIDAK ikut dikirim di email notifikasi.
    */
   async function sendGmailNotification({
+    messageId,
     toEmail,
     senderName,
     senderEmail,
@@ -171,6 +172,7 @@
     perihal,
     sealToken,
     hasAttachment,
+    abstractSnippet,
     portalUrl
   }) {
     if (!isTokenActive()) {
@@ -178,29 +180,50 @@
     }
 
     const subject = `[E-Surat AES-128] Surat Baru dari ${senderName} — ${nomorSurat}`;
-    const safePortalUrl = portalUrl || (typeof window !== 'undefined' ? window.location.href : '');
+    const rawOrigin = portalUrl || (typeof window !== 'undefined' ? window.location.origin + window.location.pathname : 'https://e-surat-aes128.netlify.app/');
+    const baseUrl = rawOrigin.split('?')[0];
+    const isHttp = baseUrl.startsWith('http://') || baseUrl.startsWith('https://');
+    const verifyLink = isHttp && messageId ? `${baseUrl}?surat=${encodeURIComponent(messageId)}&mode=verify` : baseUrl;
+    const abstractLink = isHttp && messageId ? `${baseUrl}?surat=${encodeURIComponent(messageId)}&mode=abstract` : baseUrl;
 
     const htmlBody = `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 12px; overflow: hidden;">
-        <div style="background: #0f172a; color: #ffffff; padding: 18px 24px;">
+      <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 14px; overflow: hidden; background: #ffffff;">
+        <div style="background: #0f172a; color: #ffffff; padding: 20px 24px;">
           <h2 style="margin: 0; font-size: 18px;">E-Surat Secure Portal (AES-128)</h2>
-          <p style="margin: 4px 0 0; font-size: 12px; color: #94a3b8;">Notifikasi Surat Digital Terenkripsi Standar FIPS-197</p>
+          <p style="margin: 4px 0 0; font-size: 12px; color: #94a3b8;">Surat Elektronik Terenkripsi Standar FIPS-197 • Tanpa Perlu Login Portal</p>
         </div>
+
         <div style="padding: 22px 24px; color: #1e293b; font-size: 14px; line-height: 1.6;">
           <p style="margin-top: 0;">Halo,</p>
-          <p>Anda menerima <strong>1 surat${hasAttachment ? ' &amp; lampiran file' : ''} terenkripsi AES-128</strong> baru melalui <strong>E-Surat Secure Portal</strong>:</p>
-          <table style="width: 100%; border-collapse: collapse; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; margin: 14px 0; font-size: 13px;">
+          <p>Anda menerima <strong>1 surat${hasAttachment ? ' &amp; lampiran file' : ''} terenkripsi AES-128</strong> dari <strong>${senderName}</strong>:</p>
+
+          <table style="width: 100%; border-collapse: collapse; background: #f8fafc; border: 1px solid #e2e8f0; margin: 14px 0; font-size: 13px;">
             <tr><td style="padding: 8px 12px; color: #64748b; width: 130px;">Pengirim</td><td style="padding: 8px 12px; font-weight: bold;">${senderName} (${senderEmail})</td></tr>
             <tr><td style="padding: 8px 12px; color: #64748b;">Nomor Surat</td><td style="padding: 8px 12px; font-family: monospace; font-weight: bold;">${nomorSurat}</td></tr>
             <tr><td style="padding: 8px 12px; color: #64748b;">Tanggal Surat</td><td style="padding: 8px 12px;">${tanggalSurat}</td></tr>
-            <tr><td style="padding: 8px 12px; color: #64748b;">Perihal</td><td style="padding: 8px 12px;"><em>[Terenkripsi AES-128]</em></td></tr>
             <tr><td style="padding: 8px 12px; color: #64748b;">Token Segel</td><td style="padding: 8px 12px; font-family: monospace; font-size: 11px; color: #1d4ed8;">${sealToken}</td></tr>
           </table>
-          <p style="font-size: 13px; color: #475569;">
-            Untuk membaca isi surat asli, memverifikasi keaslian Tanda Tangan Digital, dan mengunduh lampiran, silakan buka <strong>E-Surat Secure Portal</strong> dan masukkan <strong>Kode Rahasia AES-128</strong> yang diberikan oleh pengirim.
-          </p>
-          ${safePortalUrl && !safePortalUrl.startsWith('file:') ? `<p style="margin: 18px 0;"><a href="${safePortalUrl}" style="display: inline-block; background: #1e3a8a; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: bold; font-size: 13px;">Buka E-Surat Secure Portal</a></p>` : ''}
+
+          <!-- OPSI 1: BUKA SURAT ASLI DENGAN KODE RAHASIA -->
+          <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 14px 16px; margin: 16px 0;">
+            <div style="font-weight: bold; color: #1e3a8a; font-size: 13px; margin-bottom: 6px;">1. Buka Surat Asli &amp; Verifikasi Tanda Tangan Digital</div>
+            <p style="margin: 0 0 12px; font-size: 12px; color: #334155;">
+              Klik tombol di bawah lalu masukkan <strong>Kode Rahasia AES-128</strong> dari pengirim untuk mendekripsi isi asli${hasAttachment ? ' dan mengunduh lampiran asli' : ''} (langsung terbuka tanpa perlu login).
+            </p>
+            ${isHttp ? `<a href="${verifyLink}" style="display: inline-block; background: #1e3a8a; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: bold; font-size: 13px;">🔓 Buka Surat Asli (Masukkan Kode Rahasia)</a>` : ''}
+          </div>
+
+          <!-- OPSI 2: LIHAT SURAT TERENKRIPSI (ABSTRAK TANPA KODE) -->
+          <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 14px 16px; margin: 16px 0;">
+            <div style="font-weight: bold; color: #92400e; font-size: 13px; margin-bottom: 6px;">2. Lihat Surat Terenkripsi (Abstrak — Tanpa Kode Rahasia)</div>
+            <p style="margin: 0 0 10px; font-size: 12px; color: #78350f;">
+              Tanpa kode rahasia, isi surat dan lampiran tetap dapat dilihat namun tampil dalam bentuk <strong>teks acak/abstrak terenkripsi AES-128</strong>:
+            </p>
+            ${abstractSnippet ? `<div style="background: #0f172a; color: #34d399; font-family: monospace; font-size: 11px; padding: 10px 12px; border-radius: 6px; word-break: break-all; margin-bottom: 12px;">${abstractSnippet}</div>` : ''}
+            ${isHttp ? `<a href="${abstractLink}" style="display: inline-block; background: #d97706; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: bold; font-size: 13px;">👁️ Lihat Surat &amp; File Abstrak (Tanpa Kode)</a>` : ''}
+          </div>
         </div>
+
         <div style="background: #f1f5f9; padding: 12px 24px; font-size: 11px; color: #64748b; text-align: center;">
           Dikirim otomatis melalui Gmail API • E-Surat Secure Portal (AES-128)
         </div>
@@ -241,16 +264,23 @@
    * Fallback praktis: membuat tautan Gmail Web Compose jika user login dengan akun lokal
    * (belum mengaitkan Google OAuth Client ID).
    */
-  function buildGmailComposeUrl({ toEmail, senderName, nomorSurat, tanggalSurat, sealToken, hasAttachment }) {
+  function buildGmailComposeUrl({ messageId, toEmail, senderName, nomorSurat, tanggalSurat, sealToken, hasAttachment }) {
+    const baseUrl = (typeof window !== 'undefined' && window.location.origin.startsWith('http'))
+      ? window.location.origin + window.location.pathname
+      : 'https://e-surat-aes128.netlify.app/';
+    const verifyLink = messageId ? `${baseUrl}?surat=${encodeURIComponent(messageId)}&mode=verify` : baseUrl;
+    const abstractLink = messageId ? `${baseUrl}?surat=${encodeURIComponent(messageId)}&mode=abstract` : baseUrl;
+
     const subject = `[E-Surat AES-128] Surat Baru dari ${senderName} — ${nomorSurat}`;
     const body =
       `Halo,\n\n` +
-      `Anda menerima 1 surat${hasAttachment ? ' & lampiran file' : ''} terenkripsi AES-128 baru di E-Surat Secure Portal:\n` +
+      `Anda menerima 1 surat${hasAttachment ? ' & lampiran file' : ''} terenkripsi AES-128 baru:\n` +
       `- Pengirim      : ${senderName}\n` +
       `- Nomor Surat   : ${nomorSurat}\n` +
       `- Tanggal Surat : ${tanggalSurat}\n` +
       `- Token Segel   : ${sealToken}\n\n` +
-      `Silakan login ke E-Surat Secure Portal dengan email ${toEmail} dan masukkan Kode Rahasia AES-128 dari pengirim untuk membuka serta memverifikasi surat.\n`;
+      `1) BUKA SURAT ASLI (Masukkan Kode Rahasia dari pengirim, tanpa perlu login):\n${verifyLink}\n\n` +
+      `2) LIHAT SURAT TERENKRIPSI / ABSTRAK (Tanpa Kode Rahasia):\n${abstractLink}\n`;
 
     return (
       'https://mail.google.com/mail/?view=cm&fs=1' +

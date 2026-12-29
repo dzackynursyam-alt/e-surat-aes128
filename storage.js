@@ -574,6 +574,26 @@
     return messagesCache.filter(m => normalizeEmail(m.senderEmail) === sender);
   }
 
+  async function fetchSingleMessageFromCloud(id) {
+    if (!id) return null;
+    const local = getMessageById(id);
+    if (local) return local;
+    if (!isCloudEnabled()) return null;
+    try {
+      const rec = await cloudFetch(`messages/${encodeURIComponent(id)}`);
+      if (rec && rec.id) {
+        messagesCache.unshift(rec);
+        if (useIndexedDB && dbInstance) {
+          idbPut(dbInstance, rec).catch(() => {});
+        }
+        return rec;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   function getMessageById(id) {
     return messagesCache.find(m => m.id === id) || null;
   }
@@ -686,6 +706,7 @@
     getUnreadInboxCount,
     getSentBy,
     getMessageById,
+    fetchSingleMessageFromCloud,
     updateMessage,
     deleteMessage,
     deleteMessagesByIds,
