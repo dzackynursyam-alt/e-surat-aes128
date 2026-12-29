@@ -25,8 +25,8 @@
     CLOUD_DB_URL: 'esurat_aes128_firebase_url_v1'
   };
 
-  // Bisa diisi URL Firebase Realtime Database default nanti jika sudah dibuat
-  const DEFAULT_CLOUD_DB_URL = '';
+  // URL Firebase Realtime Database default (otomatis terhubung di semua HP/laptop)
+  const DEFAULT_CLOUD_DB_URL = 'https://e-surat-aes128-default-rtdb.asia-southeast1.firebasedatabase.app';
 
   const IDB_NAME = 'esurat_aes128_db_v2';
   const IDB_VERSION = 1;
@@ -52,6 +52,7 @@
   let useIndexedDB = false;
   let messagesCache = [];
   let cloudConnected = false;
+  let disableCloudSync = false;
 
   // =========================================================================
   // 0. KONFIGURASI & HELPER CLOUD DATABASE (FIREBASE REALTIME DATABASE REST)
@@ -88,7 +89,7 @@
   }
 
   function isCloudEnabled() {
-    return Boolean(getCloudUrl()) && typeof fetch === 'function';
+    return !disableCloudSync && Boolean(getCloudUrl()) && typeof fetch === 'function';
   }
 
   function encodeEmailKey(email) {
@@ -155,6 +156,7 @@
     storageBackend = customBackend;
     useIndexedDB = false;
     dbInstance = null;
+    disableCloudSync = true;
     messagesCache = safeGetJSON(KEYS.LEGACY_MESSAGES, []);
     if (!Array.isArray(messagesCache)) messagesCache = [];
   }
