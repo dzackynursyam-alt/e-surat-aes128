@@ -759,7 +759,7 @@
       const sealToken = AES.computeSealToken(payloadJson, key);
       const hasAttachment = Boolean(state.pendingAttachment);
 
-      Store.saveMessage({
+      const savedRecord = Store.saveMessage({
         senderEmail: state.currentUser.email,
         senderName: state.currentUser.name,
         senderRole: state.currentUser.role,
@@ -775,6 +775,18 @@
         sealToken,
         numBlocks: encResult.numBlocks
       });
+
+      // Pastikan upload ke Firebase Cloud selesai sebelum menampilkan sukses
+      const cloudPromise = Store.getLastCloudWritePromise && Store.getLastCloudWritePromise();
+      if (cloudPromise) {
+        showDashAlert('info', `Mengunggah surat terenkripsi "${nomorSurat}" ke Cloud Database...`);
+        try {
+          await cloudPromise;
+        } catch (cloudErr) {
+          showDashAlert('error', `Surat tersimpan di laptop, namun gagal sinkron ke Firebase Cloud: ${cloudErr.message}`);
+          return;
+        }
+      }
 
       // Reset form
       els.formSendLetter.reset();

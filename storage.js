@@ -53,6 +53,7 @@
   let messagesCache = [];
   let cloudConnected = false;
   let disableCloudSync = false;
+  let lastCloudWritePromise = null;
 
   // =========================================================================
   // 0. KONFIGURASI & HELPER CLOUD DATABASE (FIREBASE REALTIME DATABASE REST)
@@ -548,10 +549,13 @@
     }
 
     if (isCloudEnabled()) {
-      cloudFetch(`messages/${record.id}`, {
+      lastCloudWritePromise = cloudFetch(`messages/${record.id}`, {
         method: 'PUT',
         body: JSON.stringify(record)
-      }).catch(err => console.error('[Cloud] Gagal upload surat ke Cloud:', err));
+      });
+      lastCloudWritePromise.catch(err => console.error('[Cloud] Gagal upload surat ke Cloud:', err));
+    } else {
+      lastCloudWritePromise = null;
     }
     return record;
   }
@@ -663,6 +667,7 @@
     saveCloudUrl,
     isCloudEnabled,
     syncFromCloud,
+    getLastCloudWritePromise: () => lastCloudWritePromise,
     setStorageBackend,
     normalizeEmail,
     isValidEmail,
