@@ -1692,29 +1692,32 @@
     });
   }
 
-  async function checkDirectEmailLink() {
-    if (typeof window === 'undefined' || !window.location || !window.location.search) return;
-    const params = new URLSearchParams(window.location.search);
-    const suratId = params.get('surat');
-    const mode = params.get('mode') || 'verify';
-    if (!suratId) return;
-
-    const msg = await Store.fetchSingleMessageFromCloud(suratId);
-    if (!msg) {
-      showAuthAlert('error', 'Surat tidak ditemukan atau sudah dihapus oleh pengirim/penerima.');
-      return;
-    }
-
-    // Langsung buka modal surat TANPA harus login ke portal terlebih dahulu!
-    openVerifyModal(msg.id, { focusAttachment: mode === 'abstract' });
-  }
-
   async function init() {
-    await Store.init(); // buka IndexedDB & sinkronkan Firebase Cloud jika aktif
     bindEvents();
     updateSendKeyIndicator();
-    renderViewForSession();
-    await checkDirectEmailLink();
+
+    const params = new URLSearchParams(window.location.search || '');
+    const directSuratId = params.get('surat');
+    const directMode = params.get('mode') || 'verify';
+
+    if (directSuratId) {
+      // Mode akses langsung dari link Gmail (TANPA perlu login ke portal!)
+      showAuthAlert('info', '⏳ Sedang memuat surat terenkripsi dari Cloud, mohon tunggu sebentar (tidak perlu login)...');
+      const directMsg = await Store.fetchSingleMessageFromCloud(directSuratId);
+      if (directMsg) {
+        hideAuthAlert();
+        openVerifyModal(directMsg.id, { focusAttachment: directMode === 'abstract' });
+      } else {
+        showAuthAlert('error', 'Surat tidak ditemukan di Cloud atau sudah dihapus oleh pengirim.');
+      }
+      // Sinkronkan sisa data di latar belakang agar tidak memperlambat tampilan
+      Store.init().then(() => {
+        if (Store.getCurrentUser()) renderViewForSession();
+      });
+    } else {
+      await Store.init(); // buka IndexedDB & sinkronkan Firebase Cloud jika aktif
+      renderViewForSession();
+    }
 
     // Auto-sync setiap 15 detik jika Cloud DB aktif agar surat baru otomatis muncul di HP/laptop lain
     setInterval(() => {
