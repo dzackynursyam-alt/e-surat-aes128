@@ -890,30 +890,221 @@
     return out;
   }
 
-  function buildEncryptedFileBlob(msg) {
-    const wrappedHex = (msg.ciphertextHex.match(/.{1,64}/g) || [msg.ciphertextHex]).join('\n');
-    const abstractText = buildAbstractCipherText(msg.ciphertextHex, 600);
-    const content = [
-      '========================================================================',
-      '  E-SURAT SECURE PORTAL — FILE TERENKRIPSI AES-128 (STANDAR FIPS-197)',
-      '========================================================================',
-      `Status       : TERKUNCI (Tidak dapat dibaca tanpa Kode Rahasia AES-128)`,
-      `Nomor Surat  : ${msg.nomorSurat || '-'}`,
-      `Pengirim     : ${msg.senderName} (${msg.senderEmail})`,
-      `Penerima     : ${msg.recipientEmail}`,
-      `Nama File    : ${msg.attachmentMeta && msg.attachmentMeta.name ? msg.attachmentMeta.name : 'lampiran_surat'}`,
-      `Segel AES    : ${msg.sealToken}`,
-      '------------------------------------------------------------------------',
-      '[PRATINJAU ISI ABSTRAK TERENKRIPSI]',
-      abstractText,
-      '',
-      '------------------------------------------------------------------------',
-      '[RAW CIPHERTEXT HEXADECIMAL AES-128]',
-      wrappedHex,
-      '========================================================================'
-    ].join('\n');
+  function pdfEscape(str) {
+    return String(str || '')
+      .replace(/[^\x20-\x7E]/g, '?')
+      .replace(/\\/g, '\\\\')
+      .replace(/\(/g, '\\(')
+      .replace(/\)/g, '\\)');
+  }
 
-    return new Blob([content], { type: 'text/plain;charset=utf-8' });
+  function buildAsciiAbstractLines(hexStr, lineCount, charsPerLine) {
+    const clean = String(hexStr || '').replace(/\s+/g, '');
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@#$%&*+=-~?!';
+    const lines = [];
+    let cursor = 0;
+    for (let l = 0; l < lineCount; l++) {
+      // Buat jeda paragraf agar tampak seperti dokumen surat asli
+      if (l === 1 || l === 7 || l === 14 || l === 20) {
+        lines.push('');
+        continue;
+      }
+      let line = '';
+      for (let c = 0; c < charsPerLine; c++) {
+        if (c > 0 && c % 8 === 0) {
+          line += ' ';
+          continue;
+        }
+        const idx = (cursor * 2) % Math.max(2, clean.length);
+        const byteVal = parseInt(clean.substr(idx, 2), 16) || ((cursor * 37) & 0xff);
+        line += alphabet[byteVal % alphabet.length];
+        cursor++;
+      }
+      lines.push(line);
+    }
+    return lines;
+  }
+
+  /**
+   * Membuat blok paragraf "surat terenkripsi" di mana formatnya menyerupai surat resmi,
+   * namun bahasanya/kalimatnya berubah acak dan sebagian data penting hilang ([TERENKRIPSI]).
+   */
+  function buildScrambledLetterLines(msg) {
+    const clean = String(msg.ciphertextHex || '').replace(/\s+/g, '');
+    const scramble = (offset, len) => {
+      const chars = 'aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ0123456789#$%@*&~?';
+      let out = '';
+      for (let i = 0; i < len; i++) {
+        const idx = ((offset + i) * 2) % Math.max(2, clean.length);
+        const b = parseInt(clean.substr(idx, 2), 16) || ((offset + i) * 29);
+        out += chars[b % chars.length];
+      }
+      return out;
+    };
+
+    return [
+      `Yth. ${scramble(2, 6)} [DATA PENERIMA TERENKRIPSI],`,
+      '',
+      `Dengan hormat, ${scramble(10, 9)} ${scramble(20, 7)} [ISI TERKUNCI] ${scramble(28, 10)}`,
+      `${scramble(39, 12)} [DATA HILANG] ${scramble(52, 8)} ${scramble(61, 11)} ${scramble(73, 7)}`,
+      `${scramble(81, 9)} ${scramble(91, 12)} [TERENKRIPSI AES-128] ${scramble(104, 10)}`,
+      '',
+      `- Hari / Tanggal : [DATA TERENKRIPSI - ${scramble(116, 10)}]`,
+      `- Waktu / Lokasi : [DATA HILANG - ${scramble(128, 12)}]`,
+      `- Keterangan     : ${scramble(142, 11)} ${scramble(154, 9)} [TERKUNCI]`,
+      '',
+      `Demikian ${scramble(165, 10)} ${scramble(176, 8)} [BAGIAN SURAT TERENKRIPSI] ${scramble(186, 9)}`,
+      `${scramble(197, 12)} ${scramble(210, 10)} [DATA TIDAK TERBACA TANPA KODE].`
+    ];
+  }
+
+  /**
+   * Menghasilkan file PDF 1.4 ASLI (A4) berisi dokumen surat resmi yang isinya
+   * sudah terenkripsi (bahasa teracak & sebagian data hilang) + Kode Ciphertext AES-128.
+   */
+  function buildEncryptedPdfBlob(msg) {
+    const fileName = (msg.attachmentMeta && msg.attachmentMeta.name) ? msg.attachmentMeta.name : 'Dokumen_Surat.pdf';
+    const scrambledLines = buildScrambledLetterLines(msg);
+    const hexSample = (msg.ciphertextHex.slice(0, 640).match(/.{1,64}/g) || []).slice(0, 8);
+    const maskedNomor = msg.nomorSurat ? msg.nomorSurat.slice(0, 7) + '/[TERENKRIPSI]' : '[TERENKRIPSI]';
+
+    const streamOps = [];
+    // Header / Kop Dokumen
+    streamOps.push('0.06 0.09 0.16 rg');
+    streamOps.push('BT /F2 10 Tf 50 798 Td (PORTAL PERSURATAN RESMI KAMPUS) Tj ET');
+    streamOps.push('BT /F2 15 Tf 50 778 Td (DOKUMEN SURAT TERENKRIPSI AES-128) Tj ET');
+    streamOps.push('0.70 0.32 0.03 rg');
+    streamOps.push('BT /F2 9 Tf 385 782 Td ([TERKUNCI - BUTUH KODE RAHASIA]) Tj ET');
+
+    // Garis Kop Surat
+    streamOps.push('0.06 0.09 0.16 RG 1.8 w 50 766 m 545 766 l S');
+    streamOps.push('0.60 0.65 0.72 RG 0.5 w 50 762 m 545 762 l S');
+
+    // Metadata Surat (sebagian data disamarkan / terenkripsi)
+    streamOps.push('0.12 0.16 0.23 rg');
+    const meta = [
+      `Nomor Surat   : ${maskedNomor}`,
+      `Tanggal Surat : ${msg.tanggalSurat || '[TERENKRIPSI]'}`,
+      `Perihal       : [TERENKRIPSI - ${msg.ciphertextHex.slice(0, 18)}...]`,
+      `Pengirim      : ${msg.senderName} (${msg.senderEmail})`,
+      `Lampiran Asli : ${fileName}`,
+      `Token Segel   : ${msg.sealToken}`
+    ];
+    let y = 742;
+    for (const mLine of meta) {
+      streamOps.push(`BT /F3 9 Tf 50 ${y} Td (${pdfEscape(mLine)}) Tj ET`);
+      y -= 14;
+    }
+
+    // Garis pemisah isi surat
+    streamOps.push('0.80 0.84 0.88 RG 0.8 w 50 650 m 545 650 l S');
+
+    // Bagian 1: Isi Surat Terenkripsi (Bahasa Acak & Sebagian Data Hilang)
+    streamOps.push('0.06 0.09 0.16 rg');
+    streamOps.push('BT /F2 10 Tf 50 632 Td (1. ISI DOKUMEN TERENKRIPSI \\(TEKS TERACAK & SEBAGIAN DATA HILANG\\):) Tj ET');
+
+    streamOps.push('0.20 0.25 0.33 rg');
+    y = 610;
+    for (const line of scrambledLines) {
+      if (line) {
+        streamOps.push(`BT /F3 9 Tf 50 ${y} Td (${pdfEscape(line)}) Tj ET`);
+      }
+      y -= 15;
+    }
+
+    // Bagian 2: Kode Ciphertext Hexadecimal AES-128
+    streamOps.push('0.80 0.84 0.88 RG 0.6 w 50 400 m 545 400 l S');
+    streamOps.push('0.06 0.09 0.16 rg');
+    streamOps.push('BT /F2 10 Tf 50 382 Td (2. KODE CIPHERTEXT HEXADECIMAL AES-128 \\(FIPS-197\\):) Tj ET');
+    streamOps.push('0.30 0.36 0.44 rg');
+    y = 362;
+    for (const hLine of hexSample) {
+      streamOps.push(`BT /F3 8.5 Tf 50 ${y} Td (${pdfEscape(hLine)}) Tj ET`);
+      y -= 13;
+    }
+
+    // Kotak Footer & Status Tanda Tangan Digital
+    streamOps.push('0.85 0.88 0.92 RG 0.8 w 50 96 495 54 re S');
+    streamOps.push('0.68 0.12 0.12 rg');
+    streamOps.push('BT /F2 9 Tf 62 132 Td (TANDA TANGAN DIGITAL: [DISEMBUNYIKAN - DOKUMEN BELUM DIVERIFIKASI]) Tj ET');
+    streamOps.push('0.25 0.30 0.38 rg');
+    streamOps.push('BT /F1 8.5 Tf 62 115 Td (Dokumen ini dilindungi enkripsi AES-128. Buka E-Surat Secure Portal dan masukkan) Tj ET');
+    streamOps.push('BT /F1 8.5 Tf 62 103 Td (Kode Rahasia dari pengirim untuk mengembalikan isi asli dan memunculkan TTD Digital.) Tj ET');
+
+    const streamContent = streamOps.join('\n') + '\n';
+    const encoder = new TextEncoder();
+    const streamLen = encoder.encode(streamContent).length;
+
+    const objects = [
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R >> >> /Contents 7 0 R >>\nendobj\n',
+      '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+      '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
+      '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n',
+      `7 0 obj\n<< /Length ${streamLen} >>\nstream\n${streamContent}endstream\nendobj\n`
+    ];
+
+    let pdf = '%PDF-1.4\n';
+    const offsets = [0];
+    for (const obj of objects) {
+      offsets.push(encoder.encode(pdf).length);
+      pdf += obj;
+    }
+
+    const xrefOffset = encoder.encode(pdf).length;
+    pdf += `xref\n0 ${objects.length + 1}\n`;
+    pdf += '0000000000 65535 f \n';
+    for (let i = 1; i <= objects.length; i++) {
+      pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+    }
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+
+    return new Blob([pdf], { type: 'application/pdf' });
+  }
+
+  /**
+   * Menghasilkan file Word (.doc) resmi berisi dokumen surat yang isinya
+   * sudah terenkripsi (bahasa teracak & sebagian data hilang) + Kode Ciphertext AES-128.
+   */
+  function buildEncryptedWordBlob(msg) {
+    const fileName = (msg.attachmentMeta && msg.attachmentMeta.name) ? msg.attachmentMeta.name : 'Dokumen_Surat.doc';
+    const maskedNomor = msg.nomorSurat ? msg.nomorSurat.slice(0, 7) + '/[TERENKRIPSI]' : '[TERENKRIPSI]';
+    const scrambledHtml = buildScrambledLetterLines(msg)
+      .map(l => (l ? `<div style="margin-bottom:4px;">${escapeHtml(l)}</div>` : '<br/>'))
+      .join('');
+    const hexSample = (msg.ciphertextHex.slice(0, 640).match(/.{1,64}/g) || []).join('<br/>');
+
+    const html = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+      <head><meta charset="utf-8"><title>Dokumen Terenkripsi AES-128</title></head>
+      <body style="font-family: Calibri, Arial, sans-serif; color: #0f172a; padding: 24px;">
+        <div style="border-bottom: 3px solid #0f172a; padding-bottom: 10px; margin-bottom: 16px;">
+          <div style="font-size: 11pt; font-weight: bold; color: #1e3a8a;">PORTAL PERSURATAN RESMI KAMPUS</div>
+          <div style="font-size: 16pt; font-weight: bold;">DOKUMEN SURAT TERENKRIPSI AES-128</div>
+          <div style="font-size: 10pt; font-weight: bold; color: #b45309; margin-top: 4px;">[TERKUNCI — BUTUH KODE RAHASIA AES-128]</div>
+        </div>
+        <table style="width: 100%; border-collapse: collapse; font-size: 10pt; margin-bottom: 16px;">
+          <tr><td style="width: 130px; padding: 3px 0; color: #475569;">Nomor Surat</td><td>: <b>${escapeHtml(maskedNomor)}</b></td></tr>
+          <tr><td style="padding: 3px 0; color: #475569;">Tanggal Surat</td><td>: ${escapeHtml(msg.tanggalSurat || '[TERENKRIPSI]')}</td></tr>
+          <tr><td style="padding: 3px 0; color: #475569;">Perihal</td><td>: <i>[TERENKRIPSI - ${escapeHtml(msg.ciphertextHex.slice(0, 18))}...]</i></td></tr>
+          <tr><td style="padding: 3px 0; color: #475569;">Pengirim</td><td>: ${escapeHtml(msg.senderName)} (${escapeHtml(msg.senderEmail)})</td></tr>
+          <tr><td style="padding: 3px 0; color: #475569;">Lampiran Asli</td><td>: ${escapeHtml(fileName)}</td></tr>
+          <tr><td style="padding: 3px 0; color: #475569;">Token Segel</td><td style="font-family: Consolas, monospace; font-size: 9pt;">: ${escapeHtml(msg.sealToken)}</td></tr>
+        </table>
+        <div style="font-weight: bold; font-size: 10.5pt; margin-bottom: 8px;">1. ISI DOKUMEN TERENKRIPSI (TEKS TERACAK &amp; SEBAGIAN DATA HILANG):</div>
+        <div style="font-family: Consolas, Courier New, monospace; font-size: 9.5pt; line-height: 1.5; background: #f8fafc; border: 1px solid #cbd5e1; padding: 14px; margin-bottom: 16px;">
+          ${scrambledHtml}
+        </div>
+        <div style="font-weight: bold; font-size: 9.5pt; margin-bottom: 6px;">2. KODE CIPHERTEXT HEXADECIMAL AES-128 (FIPS-197):</div>
+        <div style="font-family: Consolas, monospace; font-size: 8.5pt; color: #475569; margin-bottom: 18px;">${hexSample}</div>
+        <div style="border: 1px solid #cbd5e1; padding: 10px; font-size: 9pt; color: #991b1b;">
+          <b>TANDA TANGAN DIGITAL: [DISEMBUNYIKAN — BELUM DIVERIFIKASI]</b><br/>
+          <span style="color: #334155;">Buka E-Surat Secure Portal dan masukkan Kode Rahasia AES-128 dari pengirim untuk mengembalikan dokumen asli.</span>
+        </div>
+      </body></html>
+    `;
+    return new Blob(['\ufeff', html], { type: 'application/msword' });
   }
 
   function dataUrlToBlob(dataUrl) {
@@ -931,7 +1122,8 @@
   function handleOpenEncryptedFile() {
     const msg = Store.getMessageById(state.activeVerifyMsgId);
     if (!msg) return;
-    const blob = buildEncryptedFileBlob(msg);
+    // Selalu buka sebagai PDF A4 asli di tab browser agar langsung tampil rapi seperti dokumen resmi
+    const blob = buildEncryptedPdfBlob(msg);
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank', 'noopener');
     setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -940,12 +1132,16 @@
   function handleDownloadEncryptedFile() {
     const msg = Store.getMessageById(state.activeVerifyMsgId);
     if (!msg) return;
-    const blob = buildEncryptedFileBlob(msg);
+    const origName = (msg.attachmentMeta && msg.attachmentMeta.name) ? msg.attachmentMeta.name : (msg.nomorSurat || 'surat').replace(/[^\w.-]+/g, '_');
+    const isWord = /\.(docx?|rtf)$/i.test(origName);
+    const cleanBase = origName.replace(/\.[^.]+$/, '');
+
+    const blob = isWord ? buildEncryptedWordBlob(msg) : buildEncryptedPdfBlob(msg);
+    const ext = isWord ? '.doc' : '.pdf';
     const url = URL.createObjectURL(blob);
-    const baseName = (msg.attachmentMeta && msg.attachmentMeta.name) ? msg.attachmentMeta.name : (msg.nomorSurat || 'surat').replace(/[^\w.-]+/g, '_');
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${baseName}.aes128.txt`;
+    a.download = `${cleanBase}_TERENKRIPSI${ext}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -976,10 +1172,12 @@
 
     if (msg.hasAttachment) {
       els.lockedAttachmentBox.classList.remove('hidden');
-      const fileName = (msg.attachmentMeta && msg.attachmentMeta.name) ? msg.attachmentMeta.name : 'Lampiran_Surat';
+      const fileName = (msg.attachmentMeta && msg.attachmentMeta.name) ? msg.attachmentMeta.name : 'Dokumen_Surat.pdf';
+      const isWord = /\.(docx?|rtf)$/i.test(fileName);
+      const cleanBase = fileName.replace(/\.[^.]+$/, '');
       const sizeText = msg.attachmentMeta && msg.attachmentMeta.size ? formatBytes(msg.attachmentMeta.size) : '';
-      els.lockedAttachmentTitle.textContent = `${fileName}.aes128 (Terenkripsi)`;
-      els.lockedAttachmentAbstract.textContent = `${sizeText ? sizeText + ' • ' : ''}Status: Terkunci AES-128`;
+      els.lockedAttachmentTitle.textContent = `${cleanBase}_TERENKRIPSI.${isWord ? 'doc' : 'pdf'}`;
+      els.lockedAttachmentAbstract.textContent = `${sizeText ? sizeText + ' • ' : ''}Format ${isWord ? 'Word (.doc)' : 'PDF (.pdf)'} Terenkripsi AES-128`;
     } else {
       els.lockedAttachmentBox.classList.add('hidden');
     }
