@@ -946,11 +946,11 @@
       `Yth. ${scramble(2, 6)} [DATA PENERIMA TERENKRIPSI],`,
       '',
       `Dengan hormat, ${scramble(10, 9)} ${scramble(20, 7)} [ISI TERKUNCI] ${scramble(28, 10)}`,
-      `${scramble(39, 12)} [DATA HILANG] ${scramble(52, 8)} ${scramble(61, 11)} ${scramble(73, 7)}`,
+      `${scramble(39, 12)} [DATA TERENKRIPSI] ${scramble(52, 8)} ${scramble(61, 11)} ${scramble(73, 7)}`,
       `${scramble(81, 9)} ${scramble(91, 12)} [TERENKRIPSI AES-128] ${scramble(104, 10)}`,
       '',
       `- Hari / Tanggal : [DATA TERENKRIPSI - ${scramble(116, 10)}]`,
-      `- Waktu / Lokasi : [DATA HILANG - ${scramble(128, 12)}]`,
+      `- Waktu / Lokasi : [DATA TERENKRIPSI - ${scramble(128, 12)}]`,
       `- Keterangan     : ${scramble(142, 11)} ${scramble(154, 9)} [TERKUNCI]`,
       '',
       `Demikian ${scramble(165, 10)} ${scramble(176, 8)} [BAGIAN SURAT TERENKRIPSI] ${scramble(186, 9)}`,
@@ -1001,7 +1001,7 @@
 
     // Bagian 1: Isi Surat Terenkripsi (Bahasa Acak & Sebagian Data Hilang)
     streamOps.push('0.06 0.09 0.16 rg');
-    streamOps.push('BT /F2 10 Tf 50 632 Td (1. ISI DOKUMEN TERENKRIPSI \\(TEKS TERACAK & SEBAGIAN DATA HILANG\\):) Tj ET');
+    streamOps.push('BT /F2 10 Tf 50 632 Td (1. ISI DOKUMEN TERENKRIPSI \\(TEKS TERACAK & DATA TERENKRIPSI\\):) Tj ET');
 
     streamOps.push('0.20 0.25 0.33 rg');
     y = 610;
@@ -1092,7 +1092,7 @@
           <tr><td style="padding: 3px 0; color: #475569;">Lampiran Asli</td><td>: ${escapeHtml(fileName)}</td></tr>
           <tr><td style="padding: 3px 0; color: #475569;">Token Segel</td><td style="font-family: Consolas, monospace; font-size: 9pt;">: ${escapeHtml(msg.sealToken)}</td></tr>
         </table>
-        <div style="font-weight: bold; font-size: 10.5pt; margin-bottom: 8px;">1. ISI DOKUMEN TERENKRIPSI (TEKS TERACAK &amp; SEBAGIAN DATA HILANG):</div>
+        <div style="font-weight: bold; font-size: 10.5pt; margin-bottom: 8px;">1. ISI DOKUMEN TERENKRIPSI (TEKS TERACAK &amp; DATA TERENKRIPSI):</div>
         <div style="font-family: Consolas, Courier New, monospace; font-size: 9.5pt; line-height: 1.5; background: #f8fafc; border: 1px solid #cbd5e1; padding: 14px; margin-bottom: 16px;">
           ${scrambledHtml}
         </div>
